@@ -214,9 +214,76 @@ def _trocar(temporario: pathlib.Path, destino: pathlib.Path) -> None:
             return
         except OSError as exc:
             ultimo = exc
+    donos = quem_segura(destino)
+    if donos:
+        lista = ", ".join(f"{nome} (PID {pid})" for pid, nome in donos)
+        raise FalhaNaTroca(
+            f"Não foi possível salvar {destino.name}: o arquivo está aberto "
+            f"em outro processo: {lista}. Feche-o lá (ou use só uma "
+            f"janela do TextForgeEdit) e salve de novo. "
+            f"O arquivo original NÃO foi alterado.") from ultimo
     raise FalhaNaTroca(
         f"Não foi possível substituir {destino.name}: {ultimo}. "
         f"O arquivo original NÃO foi alterado.") from ultimo
+
+
+def quem_segura(caminho) -> list[tuple[int, str]]:
+    """Processos (pid, nome) que seguram o arquivo, pelo Restart Manager.
+
+    Um mmap vivo de OUTRO processo -- por exemplo uma segunda janela do
+    editor com o mesmo arquivo -- faz a troca falhar com "acesso negado". O
+    Restart Manager enxerga esse caso. O proprio processo fica fora da lista.
+    Qualquer falha devolve lista vazia: e' so' para explicar o erro.
+    """
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Processo(ctypes.Structure):
+            _fields_ = [("pid", wintypes.DWORD),
+                        ("inicio", wintypes.FILETIME)]
+
+        class _Info(ctypes.Structure):
+            _fields_ = [("processo", _Processo),
+                        ("app", ctypes.c_wchar * 256),
+                        ("servico", ctypes.c_wchar * 64),
+                        ("tipo", ctypes.c_int),
+                        ("estado", ctypes.c_ulong),
+                        ("sessao", wintypes.DWORD),
+                        ("reiniciavel", wintypes.BOOL)]
+
+        rm = ctypes.WinDLL("Rstrtmgr", use_last_error=True)
+        sessao = wintypes.DWORD()
+        chave = ctypes.create_unicode_buffer(33)
+        if rm.RmStartSession(ctypes.byref(sessao), 0, chave):
+            return []
+        try:
+            arquivos = (wintypes.LPCWSTR * 1)(str(pathlib.Path(caminho).resolve()))
+            if rm.RmRegisterResources(sessao, 1, arquivos, 0, None, 0, None):
+                return []
+            precisa = wintypes.UINT(0)
+            quantos = wintypes.UINT(0)
+            motivos = wintypes.DWORD(0)
+            rm.RmGetList(sessao, ctypes.byref(precisa), ctypes.byref(quantos),
+                         None, ctypes.byref(motivos))
+            if precisa.value == 0:
+                return []
+            lista = (_Info * precisa.value)()
+            quantos = wintypes.UINT(precisa.value)
+            if rm.RmGetList(sessao, ctypes.byref(precisa),
+                            ctypes.byref(quantos), lista,
+                            ctypes.byref(motivos)):
+                return []
+            meu = os.getpid()
+            return [(lista[i].processo.pid, lista[i].app)
+                    for i in range(quantos.value)
+                    if lista[i].processo.pid != meu]
+        finally:
+            rm.RmEndSession(sessao)
+    except Exception:                          # noqa: BLE001 - so' explica
+        return []
 
 
 def _replace_file_w(temporario: pathlib.Path, destino: pathlib.Path) -> bool:

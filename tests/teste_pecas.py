@@ -20,12 +20,14 @@ Nada aqui importa Qt: o nucleo e' independente da interface de proposito.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 
 from ajudantes import (checa, checa_igual, checa_levanta, memoria_privada_mb,
                        pasta_temporaria, resumir, secao)
 
-from tfedit.gravacao import SemEspaco, conferir_espaco, gravar
+from tfedit.gravacao import (FalhaNaTroca, SemEspaco, conferir_espaco, gravar,
+                             quem_segura)
 from tfedit.original import Original
 from tfedit.pecas import ADICIONADO, Documento, ForaDaFaixa
 
@@ -522,6 +524,36 @@ def testar_edicoes_aleatorias_mantem_a_contagem_com_cr() -> None:
           f"*** 600 edicoes com CR/LF/CRLF e a contagem bate com o oraculo "
           f"em todas ***" + (f" -- divergiu: {erros[0]!r}" if erros else ""))
 
+def testar_arquivo_aberto_em_outro_processo() -> None:
+    secao("Arquivo aberto em outro processo")
+
+    codigo = ("import mmap,sys,time;f=open(sys.argv[1],'rb');"
+              "m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ);"
+              "print('ok',flush=True);time.sleep(30)")
+    with pasta_temporaria() as tmp:
+        alvo, doc = abrir(tmp, "dois.env", b"A=1\r\nB=2\r\n")
+        doc.substituir(2, 1, b"9")
+        dono = subprocess.Popen([sys.executable, "-c", codigo, str(alvo)],
+                                stdout=subprocess.PIPE)
+        try:
+            dono.stdout.readline()
+            # No venv o python.exe e' um lancador: o PID que segura o arquivo e' o do
+            # filho, e nao o do Popen. Basta haver alguem apontado.
+            checa(bool(quem_segura(alvo)),
+                  "*** o Restart Manager aponta o outro processo ***")
+            try:
+                gravar(alvo, doc, antes_de_trocar=doc.original.fechar)
+                checa(False, "a troca devia falhar com o arquivo mapeado")
+            except FalhaNaTroca as erro:
+                checa("outro processo" in str(erro) and "PID" in str(erro),
+                      "*** a mensagem diz QUEM segura o arquivo ***")
+            checa_igual(alvo.read_bytes(), b"A=1\r\nB=2\r\n",
+                        "e o original continua intacto")
+        finally:
+            dono.kill()
+            dono.wait()
+
+
 def main() -> int:
     testar_indice()
     testar_ida_e_volta()
@@ -530,6 +562,7 @@ def main() -> int:
     testar_digitacao_seguida()
     testar_desfazer()
     testar_gravar_editado()
+    testar_arquivo_aberto_em_outro_processo()
     testar_memoria()
     testar_indice_incompleto()
     testar_cr_sozinho_e_quebra_de_linha()
