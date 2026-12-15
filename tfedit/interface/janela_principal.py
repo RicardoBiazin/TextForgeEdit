@@ -37,7 +37,7 @@ from tfedit.interface.barra_busca import BarraDeBusca
 log = log_interno.obter(__name__)
 
 FILTRO = ("Arquivos de texto (*.txt *.log *.csv *.dat *.json *.xml *.sql "
-          "*.md);;Planilhas (*.xlsx *.xlsm);;Todos os arquivos (*)")
+          "*.md);;Planilhas (*.xlsx *.xlsm *.xls);;Todos os arquivos (*)")
 
 #: Teto de substituicoes de uma vez, quando a configuracao nao diz outro.
 #:
@@ -1337,6 +1337,8 @@ class JanelaPrincipal(QMainWindow):
         # o arquivo novo ja' na janela. Antes disso ha' apenas o rascunho, e
         # fecha-lo deixaria a janela sem aba nenhuma por um instante.
         self._fechar_rascunho_intocado()
+        if aba.e_planilha and aba.planilha.formato_antigo:
+            self.barra.showMessage(f"{aba.nome}: {aba.planilha.aviso}", 12000)
         if aba.indexando_agora:
             self.progresso.setRange(0, 100)
             self.progresso.setValue(0)

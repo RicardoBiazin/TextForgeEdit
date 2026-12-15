@@ -15,6 +15,10 @@ PySide6-Essentials>=6.9,<7
 # (~18 KB) e nada mais -- pandas e numpy continuam nos excludes do .spec.
 openpyxl==3.1.5
 
+# Planilhas .xls antigas (Excel 97-2003), SO' leitura. BSD, puro Python, ~100 KB.
+# A 2.x le' apenas esse formato -- o .xlsx continua com o openpyxl.
+xlrd==2.0.1
+
 # Formatador de SQL. Puro Python, ~200 KB. Os outros quatro motores (JSON, XML,
 # CSS, HTML) sao stdlib ou implementacao propria. O formatador de PYTHON ficou
 # de fora de proposito: o motor dele e' o black, que arrasta click, pathspec e

@@ -110,6 +110,10 @@ class Pasta:
         #: data numa pasta assim em vez de gravar quatro anos errado.
         self.data1904 = False
         self.somente_leitura = False
+        #: True para o .xls antigo (BIFF): lido com xlrd, nunca gravado. O
+        #: `bytes_originais` e' o arquivo BIFF, e por isso nao pode ser
+        #: gravado com outra extensao -- ver `Aba._salvar_planilha`.
+        self.formato_antigo = False
         self.aviso = ""
         #: Rotulos do conteudo rico que o TextForge nao edita mas PRESERVA:
         #: "grafico", "macro", "tabela dinamica". Vai para a barra de status --

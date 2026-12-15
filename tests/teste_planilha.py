@@ -791,6 +791,60 @@ def testar_formula_sai_pelo_valor_calculado() -> None:
         finally:
             _encerrar(janela)
 
+def testar_xls_antigo_abre_so_para_leitura() -> None:
+    secao("*** .xls antigo (BIFF) abre como planilha, so' para leitura ***")
+
+    import shutil
+
+    from PySide6.QtCore import Qt
+
+    fixture = pathlib.Path(__file__).parent / "dados" / "agenda_antiga.xls"
+    with pasta_temporaria() as pasta:
+        alvo = pasta / "agenda.xls"
+        shutil.copyfile(fixture, alvo)
+        janela = _abrir(pasta, alvo)
+        try:
+            aba = janela.aba_atual
+            checa(aba.e_planilha, "o .xls abre como planilha, e nao como "
+                                  "rabisco de bytes")
+            checa(aba.planilha.formato_antigo and aba.planilha.somente_leitura,
+                  "e fica marcado como formato antigo, somente leitura")
+            checa_igual([f.nome for f in aba.planilha.folhas],
+                        ["Agenda", "Resumo"], "as duas abas")
+            modelo = aba.view("planilha").tabela.model()
+            dado = lambda l, c: modelo.data(modelo.index(l, c))  # noqa: E731
+            checa_igual(dado(0, 0), "NOME", "cabecalho")
+            checa_igual(dado(1, 0), "cartão e prestador",
+                        "*** acentos saem certos ***")
+            checa_igual(dado(1, 2), "12", "numero")
+            checa_igual(dado(1, 3), "15/12/2026 09:30:00", "data com hora")
+            checa_igual(dado(1, 4), "VERDADEIRO", "booleano")
+            checa(not (modelo.flags(modelo.index(1, 0))
+                       & Qt.ItemFlag.ItemIsEditable),
+                  "a celula nao e' editavel")
+
+            levantou = False
+            try:
+                aba.salvar(pasta / "copia.xlsx")
+            except OSError as exc:
+                levantou = ".xls" in str(exc)
+            checa(levantou, "*** Salvar como .xlsx recusa em vez de gravar "
+                            "BIFF com extensao de ZIP ***")
+            checa(not (pasta / "copia.xlsx").exists(), "e nada foi criado")
+        finally:
+            _encerrar(janela)
+
+        # Um "xls" que e' texto/HTML (relatorio de sistema) abre como texto.
+        falso = pasta / "relatorio.xls"
+        falso.write_text("<table><tr><td>a</td></tr></table>", encoding="utf-8")
+        janela = _abrir(pasta, falso)
+        try:
+            checa(not janela.aba_atual.e_planilha,
+                  "*** .xls que e' HTML abre como arquivo comum ***")
+        finally:
+            _encerrar(janela)
+
+
 def main() -> int:
     if not TEM_QT:
         return pular("PySide6 nao esta' instalado")
@@ -821,6 +875,7 @@ def main() -> int:
     testar_bom_e_separador_proibido()
     testar_menu_exportar_pela_janela()
     testar_formula_sai_pelo_valor_calculado()
+    testar_xls_antigo_abre_so_para_leitura()
     return resumir()
 
 

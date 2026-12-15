@@ -164,6 +164,12 @@ de 100 MB o arquivo abre como arquivo comum, onde as garantias de memória do
 editor voltam a valer. Um `.zip` renomeado para `.xlsx` também é recusado — a
 detecção olha o conteúdo.
 
+**`.xls` antigo (Excel 97-2003) abre só para leitura**, lido com o `xlrd`. Ele
+mostra abas, texto, números, datas e booleanos; não edita nem grava (salvar
+como `.xlsx` é recusado, para não gravar BIFF com extensão de ZIP). Os dados
+saem por *Exportar para CSV*. Um arquivo `.xls` que na verdade é HTML ou texto
+(relatório de sistema) continua abrindo como arquivo comum.
+
 ## Comparar arquivos
 
 `Ferramentas → Comparar arquivos` (`Ctrl+D`): dois painéis alinhados, com `F7` e

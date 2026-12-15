@@ -51,7 +51,7 @@ log = log_interno.obter(__name__)
 
 #: Extensoes que fazem a aba TENTAR abrir como planilha. O conteudo e' que
 #: decide de fato -- um .zip renomeado nao passa por `parece_planilha`.
-EXTENSOES_DE_PLANILHA = frozenset({".xlsx", ".xlsm"})
+EXTENSOES_DE_PLANILHA = frozenset({".xlsx", ".xlsm", ".xls"})
 
 
 class SemDestino(ValueError):
@@ -276,6 +276,10 @@ class Aba(QWidget):
         """
         if self.caminho.suffix.lower() not in EXTENSOES_DE_PLANILHA:
             return False
+        if self.caminho.suffix.lower() == ".xls" and not self._e_xls_antigo():
+            # Muito "xls" por ai' e' HTML ou texto com a extensao trocada
+            # (relatorios de sistemas). Esses abrem como arquivo comum.
+            return False
         if self.nunca_como_planilha:
             # Como a janela reabre um .xlsx que NAO e' uma planilha valida.
             # Antes isto era dito passando `limite_planilha_mb: 0`, o que
@@ -301,17 +305,33 @@ class Aba(QWidget):
             return False
         return True
 
+    def _e_xls_antigo(self) -> bool:
+        """O arquivo comeca com a assinatura OLE do .xls (BIFF)?"""
+        from tfedit.planilha import deteccao
+
+        try:
+            with open(self.caminho, "rb") as arquivo:
+                return arquivo.read(8) == deteccao.ASSINATURA_OLE
+        except OSError:
+            return False
+
     def _montar_planilha(self) -> None:
         """Abre como planilha. Levanta `NaoEPlanilha` quando nao da'."""
         from tfedit.planilha import deteccao, leitor
 
         dados = self.caminho.read_bytes()
-        if not deteccao.parece_planilha(dados):
+        if (self.caminho.suffix.lower() == ".xls"
+                and dados.startswith(deteccao.ASSINATURA_OLE)):
+            try:
+                self.planilha = leitor.abrir_xls(self.caminho, dados)
+            except ValueError as exc:
+                raise NaoEPlanilha(f"{self.nome}: {exc}") from exc
+        elif not deteccao.parece_planilha(dados):
             raise NaoEPlanilha(
                 f"{self.nome} tem extensão de planilha, mas o conteúdo não é "
                 f"um pacote .xlsx válido.")
-
-        self.planilha = leitor.abrir(self.caminho, self.cfg, dados)
+        else:
+            self.planilha = leitor.abrir(self.caminho, self.cfg, dados)
         self.original = None
         self.documento = None
         self.janela = None
@@ -793,6 +813,13 @@ class Aba(QWidget):
         original sem nem recomprimir -- e' o equivalente, aqui, da peca
         ORIGINAL que a gravacao por streaming copia byte a byte.
         """
+        if self.planilha.formato_antigo:
+            # Os bytes sao BIFF: gravados como .xlsx dariam um arquivo
+            # corrompido, e regravar o .xls nao e' escopo.
+            raise OSError(
+                f"{self.nome} é um .xls antigo e abre só para leitura. Para "
+                f"editar, salve como .xlsx no Excel; para levar os dados "
+                f"daqui, use Exportar para CSV.")
         if alvo == self.caminho and not self.planilha.alterado:
             log.info("nada a gravar em %s", alvo)
             return 0

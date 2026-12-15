@@ -87,6 +87,99 @@ def abrir(caminho, cfg: dict | None = None,
     return pasta
 
 
+def abrir_xls(caminho, dados: bytes | None = None) -> Pasta:
+    """Le' um .xls antigo (BIFF, Excel 97-2003) para exibir. Nunca grava.
+
+    xlrd 2.x le' SO' esse formato, e e' puro Python. A pasta sai marcada como
+    somente leitura: gravar BIFF de volta nao e' escopo, e regravar como .xlsx
+    perderia estilos. O caminho para editar e' salvar como .xlsx no Excel; o
+    dado em si pode sair daqui por Exportar para CSV.
+
+    Levanta `ValueError` quando o conteudo nao e' um .xls legivel (por exemplo
+    um .xlsx protegido por senha, que tambem e' um contentor OLE).
+    """
+    import xlrd
+
+    alvo = pathlib.Path(caminho)
+    if dados is None:
+        dados = alvo.read_bytes()
+    try:
+        livro = xlrd.open_workbook(file_contents=dados, on_demand=True)
+    except Exception as exc:                    # noqa: BLE001 - arquivo externo
+        raise ValueError(f"não é um .xls legível: {exc}") from exc
+
+    pasta = Pasta(alvo, dados)
+    pasta.somente_leitura = True
+    pasta.formato_antigo = True
+    pasta.aviso = ("formato .xls antigo: somente leitura (salve como .xlsx no "
+                   "Excel para editar; Exportar para CSV funciona)")
+    restante = TETO_DE_CELULAS
+    try:
+        for indice in range(livro.nsheets):
+            aba = livro.sheet_by_index(indice)
+            folha = Folha(nome=aba.name, parte="",
+                          oculta=aba.visibility != 0,
+                          motivo_somente_leitura=pasta.aviso)
+            pasta.folhas.append(folha)
+            if restante > 0:
+                restante = _ler_folha_xls(folha, aba, livro.datemode,
+                                          restante, xlrd)
+                if restante <= 0:
+                    pasta.aviso = (f"planilha com mais de {TETO_DE_CELULAS:,} "
+                                   "celulas: lida so' em parte"
+                                   .replace(",", "."))
+            livro.unload_sheet(indice)
+    finally:
+        livro.release_resources()
+
+    log.info("xls aberto %s (%d bytes, %d aba(s))", alvo, len(dados),
+             len(pasta.folhas))
+    return pasta
+
+
+def _ler_folha_xls(folha: Folha, aba, datemode: int, restante: int,
+                   xlrd) -> int:
+    for linha in range(aba.nrows):
+        for coluna in range(aba.row_len(linha)):
+            tipo = aba.cell_type(linha, coluna)
+            if tipo in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                continue
+            valor = aba.cell_value(linha, coluna)
+            if isinstance(valor, str) and not valor:
+                continue
+            if restante <= 0:
+                return 0
+            restante -= 1
+            folha.celulas[(linha + 1, coluna + 1)] = _converter_xls(
+                tipo, valor, datemode, xlrd)
+            folha.linhas = max(folha.linhas, linha + 1)
+            folha.colunas = max(folha.colunas, coluna + 1)
+    return restante
+
+
+def _converter_xls(tipo: int, valor, datemode: int, xlrd) -> Celula:
+    if tipo == xlrd.XL_CELL_ERROR:
+        texto = xlrd.error_text_from_code.get(valor, f"#ERRO{valor}")
+        return Celula(texto=texto, tipo=TIPO_ERRO, ordenacao=texto,
+                      travada=True)
+    if tipo == xlrd.XL_CELL_BOOLEAN:
+        texto = "VERDADEIRO" if valor else "FALSO"
+        return Celula(texto=texto, tipo=TIPO_BOOL, ordenacao=texto.lower())
+    if tipo == xlrd.XL_CELL_DATE:
+        try:
+            data = xlrd.xldate.xldate_as_datetime(valor, datemode)
+        except (xlrd.xldate.XLDateError, ValueError, OverflowError):
+            return Celula(texto=valores.numero_como_texto(valor),
+                          tipo=TIPO_NUMERO, ordenacao=float(valor))
+        texto = valores.data_como_texto(data)
+        return Celula(texto=texto, tipo=TIPO_DATA, ordenacao=float(valor))
+    if tipo == xlrd.XL_CELL_NUMBER:
+        return Celula(texto=valores.numero_como_texto(valor), tipo=TIPO_NUMERO,
+                      ordenacao=float(valor))
+    texto = str(valor)
+    return Celula(texto=texto, tipo=TIPO_TEXTO, ordenacao=texto.lower())
+
+
 # ---------------------------------------------------------------------------
 # Valores
 # ---------------------------------------------------------------------------
