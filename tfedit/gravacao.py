@@ -56,6 +56,10 @@ class SemEspaco(OSError):
 class FalhaNaTroca(OSError):
     """O temporario foi escrito, mas nao substituiu o destino."""
 
+    #: True quando o temporario e' a unica copia inteira dos dados (a gravacao
+    #: por dentro falhou no meio) e por isso NAO pode ser apagado.
+    manter_temporario = False
+
 
 def espaco_livre(caminho) -> int:
     """Bytes livres na unidade do arquivo. -1 quando nao da' para saber."""
@@ -143,12 +147,17 @@ def gravar(caminho, documento: Documento, *, antes_de_trocar=None,
         _remover(temporario)
         raise
 
+    manter = False
     try:
         if antes_de_trocar is not None:
             antes_de_trocar()
         _trocar(temporario, alvo)
+    except FalhaNaTroca as erro:
+        manter = erro.manter_temporario
+        raise
     finally:
-        _remover(temporario)
+        if not manter:
+            _remover(temporario)
     log.info("gravado %s (%d bytes, %d peca(s))", alvo, escritos,
              len(documento.blocos()))
     return escritos
@@ -215,6 +224,8 @@ def _trocar(temporario: pathlib.Path, destino: pathlib.Path) -> None:
         except OSError as exc:
             ultimo = exc
     donos = quem_segura(destino)
+    if not donos and _gravar_no_lugar(temporario, destino):
+        return
     if donos:
         lista = ", ".join(f"{nome} (PID {pid})" for pid, nome in donos)
         raise FalhaNaTroca(
@@ -225,6 +236,47 @@ def _trocar(temporario: pathlib.Path, destino: pathlib.Path) -> None:
     raise FalhaNaTroca(
         f"Não foi possível substituir {destino.name}: {ultimo}. "
         f"O arquivo original NÃO foi alterado.") from ultimo
+
+
+def _gravar_no_lugar(temporario: pathlib.Path, destino: pathlib.Path) -> bool:
+    """Ultimo recurso: sobrescreve o destino POR DENTRO, sem trocar o arquivo.
+
+    A troca (`ReplaceFileW`/`os.replace`) exige permissao de APAGAR o destino.
+    Um arquivo com ACL fechada so' para leitura e escrita -- caso comum de
+    `.env` endurecido -- nao tem essa permissao, mas aceita escrita. Gravar por
+    dentro preserva dono e ACL, que e' o que o arquivo pediu.
+
+    Nao e' atomico, e por isso so' roda depois de a troca falhar e de ninguem
+    mais segurar o arquivo. O temporario, completo e ja' no disco, so' sai
+    depois: se a copia falhar no meio, ele fica ao lado como copia de
+    seguranca, e o erro diz onde. Devolve False quando nao deu (sem escrita).
+    """
+    comecou = False
+    try:
+        tamanho = temporario.stat().st_size
+        with open(temporario, "rb") as origem, open(destino, "r+b") as saida:
+            while True:
+                bloco = origem.read(BLOCO)
+                if not bloco:
+                    break
+                comecou = True
+                saida.write(bloco)
+            saida.truncate(tamanho)
+            saida.flush()
+            os.fsync(saida.fileno())
+    except OSError as exc:
+        log.warning("gravacao no lugar de %s falhou: %s", destino, exc)
+        if comecou:
+            erro = FalhaNaTroca(
+                f"A gravação de {destino.name} foi interrompida no meio ({exc}). "
+                f"O texto completo está em {temporario}; copie-o por cima do "
+                f"arquivo para recuperar.")
+            erro.manter_temporario = True
+            raise erro from exc
+        return False
+    log.warning("%s sem permissao de troca: gravado por dentro do arquivo",
+                destino)
+    return True
 
 
 def quem_segura(caminho) -> list[tuple[int, str]]:

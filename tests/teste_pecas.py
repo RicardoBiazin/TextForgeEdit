@@ -554,6 +554,42 @@ def testar_arquivo_aberto_em_outro_processo() -> None:
             dono.wait()
 
 
+def testar_arquivo_sem_permissao_de_apagar() -> None:
+    secao("Arquivo com ACL de leitura e escrita, sem apagar")
+
+    import getpass
+    import os
+
+    if os.name != "nt":
+        return
+    with pasta_temporaria() as tmp:
+        alvo, doc = abrir(tmp, "fechado.env", b"A=1\r\nB=2\r\n")
+        doc.substituir(2, 1, b"9")
+        eu = f"{os.environ.get('USERDOMAIN', '')}\\{getpass.getuser()}"
+
+        def icacls(*args):
+            return subprocess.run(["icacls", *args], capture_output=True,
+                                  text=True)
+
+        # Como um .env endurecido em V:\DEV: o arquivo so' tem (R,W) -- sem
+        # DELETE -- e a pasta da' Modificar, que NAO inclui apagar arquivos
+        # dentro dela. `mkdtemp` deixa "Direitos do proprietario: Controle
+        # total" na pasta, que devolve o apagar; sai primeiro. Sem tudo isso a
+        # troca passaria pela permissao da pasta e o teste nao provaria nada.
+        icacls(str(tmp), "/remove:g", "*S-1-3-4")
+        icacls(str(tmp), "/inheritance:r", "/grant:r", f"{eu}:(OI)(CI)(M)")
+        icacls(str(alvo), "/inheritance:r", "/grant:r", f"{eu}:(R,W)")
+        try:
+            gravar(alvo, doc, antes_de_trocar=doc.original.fechar)
+            checa_igual(alvo.read_bytes(), b"A=9\r\nB=2\r\n",
+                        "*** gravou POR DENTRO quando a troca nao e' "
+                        "permitida ***")
+            checa(not (tmp / "fechado.env.tfenew").exists(),
+                  "e o temporario saiu")
+        finally:
+            icacls(str(tmp), "/reset", "/T")
+
+
 def main() -> int:
     testar_indice()
     testar_ida_e_volta()
@@ -563,6 +599,7 @@ def main() -> int:
     testar_desfazer()
     testar_gravar_editado()
     testar_arquivo_aberto_em_outro_processo()
+    testar_arquivo_sem_permissao_de_apagar()
     testar_memoria()
     testar_indice_incompleto()
     testar_cr_sozinho_e_quebra_de_linha()
