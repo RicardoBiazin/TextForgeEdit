@@ -1,5 +1,7 @@
 # TextForgeEdit
 
+**Página da ferramenta:** https://biazin.com.br/ferramentas/textforgeedit/
+
 Editor de texto **completo** para arquivos grandes: cursor de caractere,
 digitação livre, seleção atravessando linhas — num arquivo de 1 GB que **continua
 no disco**.
